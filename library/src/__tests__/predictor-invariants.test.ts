@@ -55,6 +55,53 @@ describe('what every answer has to be', () => {
     }
   })
 
+  test('on a frame the device reported, the picture does not step back along what it reported', () => {
+    // What is shown is where the device says the hand is plus the lead, so the one way the picture can walk
+    // against a moving hand is the lead coming in faster than the reports go out. On a frame that carried a
+    // report it is not allowed to: the lead may give back, along the way the device just moved, as much as
+    // the device moved and no more. The whole matrix, every frame. Before that was a rule the worst frame
+    // was between three and eight pixels backwards on nine of these eleven devices, most of them on a flick
+    // snapping to a halt.
+    //
+    // The allowance is the lead being dropped to exactly nothing once it is under a twentieth of a pixel an
+    // axis, which a ratchet needs more than it needs this.
+    //
+    // What this cannot promise is the frames that carried nothing, on a device that leaves frames empty
+    // while the hand is still moving: nothing has said which way the hand went, so there is nothing to hold
+    // the lead against. Nor a report that is itself old news — the end of one leg handed over after the hand
+    // has turned onto the next — where the picture goes the way the device says and the hand no longer
+    // does. What is left of the kick on the scoreboard is those two.
+    for (const scenario of SCENARIOS) {
+      for (const device of ALL_DEVICES) {
+        let reportedX = 0
+        let reportedY = 0
+        let shownX = 0
+        let shownY = 0
+        let frames = 0
+        replay({
+          path: scenario.path,
+          device,
+          durationMs: scenario.durationMs,
+          onFrame: frame => {
+            const movedX = frame.reported.x - reportedX
+            const movedY = frame.reported.y - reportedY
+            const moved = Math.hypot(movedX, movedY)
+            if (frames++ > 0 && moved > 0) {
+              const along = ((frame.shown.x - shownX) * movedX + (frame.shown.y - shownY) * movedY) / moved
+              if (along < -0.08) {
+                throw new Error(`${scenario.name} on ${device.name}: ${-along}px against a report of ${moved}px`)
+              }
+            }
+            reportedX = frame.reported.x
+            reportedY = frame.reported.y
+            shownX = frame.shown.x
+            shownY = frame.shown.y
+          },
+        })
+      }
+    }
+  })
+
   test('the same run twice is the same run', () => {
     // Everything here is deterministic on purpose. A figure that wanders between runs is a figure nobody can
     // tune against, and the first sign of state leaking between predictors would be exactly that.

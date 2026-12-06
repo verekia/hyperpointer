@@ -102,31 +102,70 @@ describe('stopping', () => {
   // everything, and swept across ten of them the same devices grow by up to 4.4px on a frame after the hand
   // is already still — 900ms simply lands somewhere they do not.
   //
-  // Swept, it splits cleanly. Every device that reports at least once a frame grows only where it has been
-  // told something, and by nothing at all on an empty frame: the promise holding exactly. What growth they
-  // do show is the ramp still closing on a target real samples asked for, which a short drag ends before it
-  // arrives — lateness being paid off, not motion being invented.
+  // Ten lengths are not many phases either. Swept a millisecond at a time, the worst frame on the slow radio
+  // is 3.7px where those ten find none at all, so the short drags — where the stop lands while the lead is
+  // still arriving, and where every one of the worst frames is — are swept that finely here, and the long
+  // ones sampled as before.
   //
-  // The three that report in bursts do grow on empty frames, and that is the tolerance working rather than a
+  // Swept, it splits cleanly. Every device that reports at least once a frame grows only where it has been
+  // told something, and by nothing at all on an empty frame: the promise holding exactly.
+  //
+  // What a device grows by on a frame that did carry samples is the lead taking its share of the travel
+  // those samples reported, and how much that is depends on how late the device says it. A wired mouse has
+  // handed over all but the last couple of milliseconds by the time the hand stops, so what is left to
+  // arrive is a few pixels and a quarter of that is nothing: a fifth of a pixel of growth, where the ramp on
+  // its own used to add 1.8. A device reporting every 25ms can hand over most of a frame of travel on the
+  // frame after the hand has stopped, and a lead that is still arriving takes its quarter of that as well —
+  // 8.6px at the handful of drag lengths where everything lines up, against the 2.6 it grew by when only the
+  // ramp moved it. That is what a lead arriving with the hand rather than after it costs, and it cannot be
+  // had for less: a report of travel is a report of travel, and nothing in it says it is the last one. It is
+  // paid only where the stop comes within a fifth of a second of the start. From 300ms on, every device but
+  // two grows by under half a pixel where it grew by about one.
+  //
+  // The two are the 125Hz mouse and the trackpad, at 2.1px and 1.6 where they grew by 0.8 and 0.6, and
+  // theirs is a different cause. A device reporting about once a frame hands over a last report that is the
+  // oldest one any frame of the drag was given, which reads as a machine delivering late and is covered as
+  // one — a millisecond more horizon, on the frame the hand stopped — and the lead now takes that up at the
+  // hand's pace like everything else, where the ramp used to take a tenth of it.
+  //
+  // The four that report in bursts do grow on empty frames, and that is the tolerance working rather than a
   // hole in it. A mouse on a radio leaves a third of its frames empty while moving perfectly steadily, and
   // holding across its own burst gap only to catch up in one step is worse on screen than the lateness it
   // saves. Softening that gate into a fraction of the gap was tried: it cut this figure by two thirds and
   // cost every scenario on the board, because it throttles the growth of a device that is merely mid-burst.
-  // So each is held to its own figure, and the devices with no excuse are held to none.
-  const GREW_ON_SAMPLES = 2.5
-  const GREW_ON_NOTHING: Record<string, number> = {
-    bluetooth: 5.5,
-    'slow radio': 5,
-    sparse: 4.5,
-    // Bursts of three every 24ms, so it has the same excuse the other radio devices have.
-    'coarse radio': 5.5,
+  // So each is held to its own figure, and the devices with no excuse are held to none. Those figures are
+  // under half of what they were without the gate having moved: all an empty frame can add is the ramp's
+  // share, and most of the lead no longer waits for the ramp.
+  const GREW_ON_SAMPLES: Record<string, number> = {
+    wired: 0.25,
+    '8KHz mouse': 0.25,
+    '500Hz mouse': 0.5,
+    'low-DPI mouse': 0.6,
+    'half-pixel mouse': 1.7,
+    '125Hz mouse': 2.6,
+    trackpad: 3.5,
+    bluetooth: 3.9,
+    'slow radio': 4.7,
+    'coarse radio': 5.3,
+    sparse: 10.7,
   }
+  const GREW_ON_NOTHING: Record<string, number> = {
+    bluetooth: 1.7,
+    'slow radio': 1.9,
+    sparse: 1.9,
+    // Bursts of three every 24ms, so it has the same excuse the other radio devices have.
+    'coarse radio': 2.4,
+  }
+  // The long drags, sampled as before, with the one that is anybody's worst among them: the 125Hz mouse at
+  // 616ms, by a twentieth of a pixel.
+  const LONG_MS = [260, 340, 450, 600, 616, 900, 1500, 3000]
+  const SWEPT_MS = [...Array.from({ length: 121 }, (_, i) => 120 + i), ...LONG_MS]
 
-  test('what grows after a stop is the ramp arriving, not the guess inventing motion', () => {
+  test('what grows after a stop is the lead arriving, not the guess inventing motion', () => {
     for (const device of ALL_DEVICES) {
       let onSamples = 0
       let onNothing = 0
-      for (const movingMs of [120, 160, 200, 260, 340, 450, 600, 900, 1500, 3000]) {
+      for (const movingMs of SWEPT_MS) {
         const frames = framesOf({
           path: stopsAt(movingMs),
           device,
@@ -143,7 +182,9 @@ describe('stopping', () => {
           else onNothing = Math.max(onNothing, grew)
         }
       }
-      expect(`${device.name} on samples: ${onSamples < GREW_ON_SAMPLES}`).toBe(`${device.name} on samples: true`)
+      // A device with no figure of its own is held to none, so a new one fails here until it is measured.
+      const allowedOnSamples = GREW_ON_SAMPLES[device.name] ?? 0
+      expect(`${device.name} on samples: ${onSamples < allowedOnSamples}`).toBe(`${device.name} on samples: true`)
       const allowed = GREW_ON_NOTHING[device.name] ?? 0.05
       expect(`${device.name} on nothing: ${onNothing < allowed}`).toBe(`${device.name} on nothing: true`)
     }
@@ -178,10 +219,23 @@ describe('coming off a flick', () => {
   // The overshoot allowed is per device and per fall, because the slower a device reports the later it can
   // possibly know — and it is measured along the way the hand is going, so it is overshoot by itself rather
   // than the ordinary lateness rolled in with it.
+  //
+  // The quick stops are where the most came off: an 80ms stop on the wired mouse went from 20px past the
+  // hand to 12, and on the trackpad from 35 to 21. Most of that is the brake being believed as fast as it is
+  // clear instead of after a fixed wait — 15 and 25 from that alone — and the rest is the lead coming in by
+  // what the hand travels rather than by what the ramp allows.
+  //
+  // The slow ones on the trackpad are not stops at all, which is why three of them are the same figure.
+  // A device reporting every 11ms into a 16.7ms frame is a different age on every frame, and a lead that
+  // covers the average of that is ahead of the hand on the freshest ones by half a report's travel: 14.5px
+  // at this speed, on the cruise, before the hand has begun to slow. It read 10.6 only because the lead was
+  // still four pixels short of what the cruise asked for, 800ms into it. That is the one figure here that a
+  // more accurate lead makes worse, and it is the same pixels as the lateness it removed on the frames in
+  // between.
   const OVERSHOOT: Record<string, Partial<Record<number, number>>> = {
-    wired: { 40: 38, 80: 26, 150: 12, 250: 6, 400: 4.5 },
-    trackpad: { 40: 50, 80: 44, 150: 24, 250: 18, 400: 18 },
-    bluetooth: { 40: 65, 80: 53, 150: 35, 250: 33, 400: 31 },
+    wired: { 40: 31, 80: 15, 150: 7.5, 250: 5.5, 400: 4 },
+    trackpad: { 40: 50, 80: 27, 150: 19, 250: 18, 400: 18 },
+    bluetooth: { 40: 65, 80: 45, 150: 35, 250: 33, 400: 31 },
     'slow radio': { 40: 60, 80: 57, 150: 45, 250: 40, 400: 36 },
   }
 
@@ -205,9 +259,13 @@ describe('coming off a flick', () => {
     // seen entirely in the fitted speed falling across frames. Telling a turn from a stop by where the bend
     // points must not take that away: below its own noise floor the bend says nothing, and a reading that
     // says nothing may not be allowed to argue. Letting it, this stop went from 41 to 56px past the hand.
+    //
+    // It is 20px past now where it was 37, and the picture travels 14px under the still hand where it
+    // travelled 33. The stop is seen exactly where it was, in the fitted speed; what changed is that the lead
+    // then comes in by what the hand's last reports travelled rather than by a fraction of the ramp.
     const stop = replay({ path: flick(2.6, 20, 800, 150), device: SPARSE, durationMs: 1350 })
-    expect(stop.worstOvershoot).toBeLessThan(45)
-    expect(stop.phantom).toBeLessThan(48)
+    expect(stop.worstOvershoot).toBeLessThan(26)
+    expect(stop.phantom).toBeLessThan(18)
   })
 
   test('the lead is already coming down while the hand is still moving', () => {
@@ -217,7 +275,13 @@ describe('coming off a flick', () => {
     //
     // A 40ms fall is excluded: the hand is gone inside two frames and nothing can be read that fast. The
     // slower the device reports, the later it can know, which is what the second figure is.
-    const HALFWAY: Record<string, number> = { wired: 0.62, trackpad: 0.78, bluetooth: 0.88, 'slow radio': 0.82 }
+    //
+    // Three of the four are far lower than the fit alone ever had them — the wired mouse held 60% of its
+    // peak here and holds 34% — because a braking hand is still travelling, and travel is what the lead is
+    // now allowed to come in by. On the bluetooth mouse it is as much the brake being believed sooner. The
+    // slow radio is where it was: half its frames carry no report, and a frame that reported nothing buys
+    // nothing.
+    const HALFWAY: Record<string, number> = { wired: 0.43, trackpad: 0.5, bluetooth: 0.72, 'slow radio': 0.82 }
     for (const fallMs of [80, 150, 250]) {
       for (const device of DEVICES) {
         const path = flick(2.6, 20, 800, fallMs)
@@ -261,7 +325,9 @@ describe('starting again', () => {
       const after = framesOf({ path, device, durationMs: 1400 }).filter(frame => frame.frameAt >= 700)
       const flipped = after.findIndex(frame => frame.lead.x < 0)
       expect(flipped).toBeGreaterThanOrEqual(0)
-      expect(flipped).toBeLessThanOrEqual(12)
+      // Four frames on the devices that report every frame and six on the worst of the others, where it was
+      // five and ten: the lead held down the old leg is taken in by the hand's own travel back along it.
+      expect(flipped).toBeLessThanOrEqual(8)
       // And it has to be worth something once it has turned, not merely the right sign.
       expect(after.slice(0, 18).some(frame => frame.lead.x < -5)).toBe(true)
     }
@@ -279,7 +345,14 @@ describe('starting again', () => {
         worstGrowth = Math.max(worstGrowth, size(frames[i]!) - size(frames[i - 1]!))
       // A frame's worth of the motion itself is about 33px, and the guess is about 40px, so it may not
       // arrive in one step. It also may not take for ever: the second figure is the point of the library.
-      expect(worstGrowth).toBeLessThan(12)
+      //
+      // The step is a quarter of what the hand travelled that frame and the ramp's share on top, which is
+      // 12px at the most where the ramp alone made it 4.5. That is deliberate, and it is the whole of the
+      // difference between a lead that is there a tenth of a second into a movement — nine tenths of it on
+      // a device reporting every frame, and four fifths by 150ms on the slowest of the others — and one that
+      // is still a quarter short a third of a second in. The hand itself moved 33px on the same frame, so
+      // what the eye is given is a step of 45px where it was 37, not one of 12 where it was 4.
+      expect(worstGrowth).toBeLessThan(15)
       const settled = frames.filter(frame => frame.frameAt > 700)
       expect(Math.max(...settled.map(size))).toBeGreaterThan(20)
     }
@@ -335,7 +408,16 @@ describe('turning is not stopping', () => {
   // How far the guess may dip through the turn, against what it held going in. The sharper the corner the
   // more of it is honest — the hand's own lead across a 135 degree corner really is short, because the two
   // legs cancel — so each angle is held to its own figure.
-  const DIP: Record<number, number> = { 45: 0.85, 90: 0.62, 135: 0.28 }
+  //
+  // The last one is lower than it was, on one device, and it is the lead being more right rather than less.
+  // Through 135 degrees the hand is mostly going back the way it came, and what the slow radio held down
+  // the old leg — 73px of it — used to be eased out over the next nine frames, with the hand another 40px
+  // along the new one on each of them. Now the hand's own travel takes it in, 33px on the first frame of the
+  // new leg, and four frames after the corner it is 14px long and halfway round. Shorter at the turn, and
+  // between 15 and 29px nearer the hand on every frame of it. The other three devices hold three quarters
+  // of their lead through the same corner, as they did, and a right angle keeps more than it used to on all
+  // four.
+  const DIP: Record<number, number> = { 45: 0.85, 90: 0.66, 135: 0.15 }
 
   test('a corner does not read as a hand that has stopped', () => {
     // The guess through the turn, against the guess before it. A corner costs some of it — the window holds
@@ -353,7 +435,12 @@ describe('turning is not stopping', () => {
   test('the guess does not jump in size going round a corner', () => {
     // How much the size of the guess may move in one frame while the hand turns. Reading the corner as
     // braking put this at 6.4px on a hand whose speed never changed.
-    const SIZE: Record<number, number> = { 45: 4, 90: 9.5, 135: 17 }
+    //
+    // Through 45 and 90 degrees it is what it was, to a tenth of a pixel. Through 135 it is the slow radio
+    // again and the same 33px as above: one frame of the hand's travel back along a lead that was pointing
+    // the wrong way, taken out of it at once. The hand's speed along the old leg did change there, by all of
+    // it and more, which is the difference between this and a corner read as braking.
+    const SIZE: Record<number, number> = { 45: 4, 90: 9.5, 135: 42 }
     for (const turnDeg of [45, 90, 135]) {
       const worst = worstAcross(DEVICES, { path: corner(turnDeg), durationMs: 1400 })
       expect(worst.worstSizeStep).toBeLessThan(SIZE[turnDeg]!)
@@ -369,11 +456,44 @@ describe('turning is not stopping', () => {
     // what keeps the guess on a medium circle — makes the swing round a corner more energetic, and these
     // went up by a few pixels for it. It buys 16px of drift off a 120px circle, which is a shape a hand
     // makes far more often than it makes a right angle at 2.5px/ms.
-    const ADDED: Record<string, number> = { wired: 12, trackpad: 15, bluetooth: 4, 'slow radio': 17 }
+    //
+    // And they went up again, for the same kind of reason. The lead is on the new heading four frames after
+    // a right angle where it took seven on the wired mouse, and eight where it took sixteen on the slow
+    // radio — swung round at the hand's own pace rather than eased across — and a lead whose tip has 65px to
+    // cross moves the picture more unevenly doing it in four frames than in seven. 6px became 13 on the
+    // wired mouse and 7.5 became 16 on the slow radio, at the corner and nowhere else, and what is left of
+    // the lateness through the same corner fell from 0.36 to 0.29 on the one and from 0.55 to 0.47 on the
+    // other.
+    const ADDED: Record<string, number> = { wired: 17, trackpad: 20, bluetooth: 4, 'slow radio': 20 }
     for (const device of DEVICES) {
       const turning = replay({ path: corner(90), device, durationMs: 1400 })
       const straight = replay({ path: piecewise([glide(2.5, 0, 1600)]), device, durationMs: 1400 })
       expect(turning.worstJump - straight.worstJump).toBeLessThan(ADDED[device.name]!)
+    }
+  })
+
+  test('the lead is swung onto the new heading at the pace of the hand', () => {
+    // A corner changes which way the lead should point and not how long it should be, and easing it across
+    // in world axes does both: in through the inside of the turn, shrinking on the way and growing back
+    // after. Swung, it keeps its length and goes round the outside, as fast as the hand is travelling — so
+    // how many frames it takes to be within 20 degrees of the new leg is a count of the frames that reported
+    // anything, and the slow radio's is twice the wired mouse's for that reason and no other.
+    //
+    // It was seven frames on the wired mouse, five on the trackpad, eight on the bluetooth one and sixteen on
+    // the slow radio.
+    const WITHIN: Record<string, number> = { wired: 5, trackpad: 5, bluetooth: 7, 'slow radio': 10 }
+    for (const device of DEVICES) {
+      const frames = framesOf({ path: corner(90), device, durationMs: 1400 })
+      const before = Math.max(...frames.filter(frame => frame.frameAt < 690).map(size))
+      const after = frames.filter(frame => frame.frameAt >= 700)
+      const landed = after.find(
+        frame => Math.abs(Math.atan2(frame.lead.y, frame.lead.x) - Math.PI / 2) < (20 * Math.PI) / 180,
+      )
+      expect(landed).toBeDefined()
+      if (!landed) continue
+      expect(after.indexOf(landed)).toBeLessThanOrEqual(WITHIN[device.name] ?? 0)
+      // And it gets there whole, rather than having been taken down and built back up.
+      expect(size(landed)).toBeGreaterThan(before * 0.7)
     }
   })
 
@@ -403,9 +523,14 @@ describe('the picture never fights the hand', () => {
   //
   // A hand that simply stops never produces any of it, and neither does a corner at speed: the lead comes
   // off while the hand is still travelling, so the picture only slows. It is the eased stop that does, and
-  // by how much is entirely a question of how late the device is — the wired mouse gives back a seventh of a
-  // pixel in the worst frame and the slow radio gives back fourteen. That is the shape of the whole
+  // by how much is entirely a question of how late the device is — the wired mouse and the trackpad give
+  // back nothing at all in the worst frame and the slow radio gives back ten. That is the shape of the whole
   // trade-off in one number, and it is the number to watch when the braking is touched.
+  //
+  // On a frame that carries a report the lead is not allowed to come in faster than the hand went out, so a
+  // device that reports every frame has nowhere left to do it: the trackpad's 2.6px is gone. What remains is
+  // on the frames the radio devices leave empty, where the hand is still moving, nothing has said so, and
+  // the lead is being eased out under it.
   const CASES = [
     {
       name: 'a long drag stopping',
@@ -417,7 +542,7 @@ describe('the picture never fights the hand', () => {
       name: 'a flick easing out',
       path: flick(2.6, 20, 800, 150),
       durationMs: 1350,
-      kick: { wired: 0.4, trackpad: 3.5, bluetooth: 11, 'slow radio': 17 },
+      kick: { wired: 0.4, trackpad: 0.5, bluetooth: 11, 'slow radio': 13 },
     },
     {
       name: 'a corner at speed',
@@ -427,7 +552,7 @@ describe('the picture never fights the hand', () => {
       // behind the heading through the turn, and on the burst device that is a pixel of give-back in the
       // worst frame where it used to be none. Still under what the same device gives back on an eased stop
       // by a factor of ten.
-      kick: { wired: 0.5, trackpad: 0.5, bluetooth: 1.4, 'slow radio': 0.5 },
+      kick: { wired: 0.5, trackpad: 0.5, bluetooth: 1, 'slow radio': 0.5 },
     },
   ] as const
 

@@ -93,11 +93,84 @@
 // first is a second derivative over the span and dies on a thin window, the second differences first
 // derivatives over several frames and survives there, and whichever brakes harder is the one taken.
 //
+// **And believed as fast as the reading is clear.** Settling is there because one reading that only just
+// clears its floor is not evidence and several agreeing are, and a reading that stands several times clear
+// is already those several: the noise on an average falls with the root of how many readings went into it,
+// so one k times as clear is worth k squared of the marginal kind and waits that much less. A hand coming off
+// a flick on a mouse reporting many times a frame clears the floor several times over on the first frame it
+// slows, and it used to wait the same twenty-five milliseconds as a bend that might have been nothing. On
+// such a mouse that was a seventh of the overshoot across the board and a third of what the picture moved
+// against the hand. What it costs is the step it takes: the lead lets go sooner, so the largest step in its
+// size is 6% larger. A reading near its floor settles exactly as it did.
+//
 // The ramp is the other half of it. A first-order lag trails its target by its own time constant times how
 // fast that target is moving, and coming off a flick the target falls faster than at any other time, so
 // most of the overshoot was never in the fit at all — it was the smoothing behind it. That lag is a known
 // quantity rather than a mystery, so it is subtracted rather than filtered away, and the smoothing a shaky
 // device depends on is kept whole.
+//
+// **The lead moves when the hand does.** A ramp closes on its target at a rate per unit of time, which is the
+// right rule for a target that is noise and the wrong one for a target that is news, and time is the one
+// thing the two have in common. A hand that has just set off across the pad is owed its whole lead and gets
+// a tenth of it a frame; a fit that has just wobbled is owed nothing and gets the same tenth. Shortening the
+// ramp buys the first by paying for the second, which is the trade `decayMs` is, and no setting of it is
+// right for both.
+//
+// What separates them is distance. A hand that has gone forty pixels since the last frame has moved the
+// picture forty pixels whatever the lead does, and a few pixels of lead arriving on that frame are a small
+// change to a large step; the same few pixels on a frame the hand barely moved are the whole of what the eye
+// sees. So what the ramp has not yet delivered is also closed directly, out of a budget that is the distance
+// the device reported this frame. A quarter of it may be spent swinging the lead round onto the heading the
+// fit now reads, a quarter of what that leaves on making it longer, and all of what that leaves on taking it
+// back in — the asymmetry braking has, for the same reason. A frame that reported nothing buys nothing, so
+// the smoothing is whole on exactly the frames a device that reports in clumps depends on it.
+//
+// And only as far as the gap stands clear of the answer's own jitter, which is measured like everything else
+// here: how much the fit's answer moves from one frame to the next without going anywhere, read off its
+// second difference so that a hand picking up speed or going round reads as nothing. A steady hand keeps its
+// answer inside that on every device and is left to the ramp exactly as before — scored from two seconds
+// into a steady drag, the size of the guess steps the same to a thousandth of a pixel. A hand that starts,
+// stops or turns puts it outside on the first frame.
+//
+// It is most of what this file is worth. A tenth of a second after a hand sets off, a wired mouse holds 94%
+// of the lead it will settle at where it held 47%, and a Bluetooth one 60% where it held 27%. Through a
+// right angle the lead was ten degrees round with the hand forty pixels down the new leg and half way round
+// with it a hundred and sixty-five down; swung, it is half way at eighty and round at a hundred and
+// sixty-five. Across the board the error left over fell from 0.475 of not guessing to 0.413, and all of
+// that is this: without it the figure is 0.478.
+//
+// It is also nearly all of what was paid. The size of the guess now steps by what the hand does rather than
+// by what the ramp allows, so its largest step is half as large again across the board, its largest change
+// of speed three fifths larger, and a caller that keeps the growth keeps a sixth more of it. Those are the
+// columns that watch the lead. The ones that watch the picture moved far less, because a lead that steps on
+// a frame the hand stepped further is not a step the picture had to itself: this put 6% on how far past the
+// hand the picture sits and 4% on how far it jumps in a frame, and left what it moves against the hand, or
+// with the hand still, where they were.
+//
+// **And it comes in no faster than the hand went out.** What is shown is where the hand was reported plus
+// the lead, so on a frame the hand went ten pixels forward a lead that falls by fifteen has walked the
+// picture five pixels back with the hand still going forwards. So on a frame that carried motion the lead
+// may give back, along the way the hand went, as much as the hand went and no more: at worst the picture
+// stands still for a frame. Taking the lead in at the hand's own pace needs this. Without it the picture
+// moved against the hand twice as much as before on a mouse reporting many times a frame, and with it three
+// fifths less. It is paid for after the stop, where what was not taken in is eased out with the hand already
+// at rest — a third more drift there than without the rule, and still a fifth less than before any of this.
+//
+// **How late the events arrive is measured from the first of them, and no reading of it may say it has
+// doubled.** The horizon starts from how old the newest sample already is, and that age is averaged, because
+// raw it wanders by milliseconds and milliseconds of horizon are pixels of lead. But an average that starts
+// from a guess goes on being the guess for as long as it takes to forget it, and the guess is one rig's
+// figure: a machine handing its events over 2.5ms late began every session being led as though they were
+// 13ms old. That went unseen while the ramp took as long to deliver any lead as the average took to forget;
+// with the lead arriving at the pace of the hand, the first movement of a wired mouse was led a fifth further
+// than the same movement a second later. So the first readings are averaged plainly, the n-th by one part in
+// n, until the settling is the quicker of the two.
+//
+// And the newest sample of a moving hand is never more than one report older than the machine's own delay,
+// so a reading over twice the average has another cause, and it is always the same one: the hand stopped
+// partway through the frame and there has not been another sample. Counted as age, that asks for more lead
+// on the one frame that should be asking for less: unbounded, the lead grows on the frame a hand comes to
+// rest by as much as 1.4px on a wired mouse and 6.7 on a slow radio, and bounded by 0.2 and 3.7.
 //
 // Below a crawl there is no lead at all. Whole mouse counts are all a slow hand produces, and a fit over
 // four of them is mostly quantisation. A caller that keeps what it is given rather than unwinding it keeps
@@ -254,6 +327,20 @@ const MAX_FRAME_STEP = 1.5
 // How long to average the event-delivery lateness over. Long enough to ride out the per-frame wander,
 // short enough to follow a machine that genuinely changes its delivery time.
 const AGE_SMOOTHING_MS = 120
+// And what that average is before anything has been measured. One rig's figure, so it is wrong on every
+// other machine, and it is only ever the answer until the first reading arrives.
+const AGE_BEFORE_MEASURING_MS = 13
+// The most a single reading may claim, as a multiple of the average, and the slack on top of that. The
+// newest sample of a moving hand is somewhere between as late as the machine delivers it and one report
+// later than that, so however a device reports, no honest reading is more than twice their mean. One that
+// is has a different cause, and it is always the same one: the hand stopped partway through the frame, and
+// the newest sample is old because there has not been another. That is not the machine getting slower, and
+// read as though it were it lengthened the horizon on exactly the frame the hand came to rest, which is the
+// frame that should be asking for less. Swept over where in a frame a hand at 2px/ms stops dead, the lead
+// grew on that frame by as much as 1.4px on a wired mouse and 6.7 on a slow radio; held to this it grows by
+// 0.2 and 3.7, and what is left is the lead taking its share of the travel those last samples reported.
+const AGE_MOST = 2
+const AGE_SLACK_MS = 1
 // How much longer the ramp gets when the window behind the guess is too thin to trust.
 const NOISE_EASE = 3
 // How far past its own silence the ramp should reach on a device that reports in bursts. A device handing
@@ -274,6 +361,12 @@ const CURVE_TRUST_MS = 150
 // Believing braking early is cheap in a way that believing the rest of the fit early is not: braking only
 // ever subtracts, so the worst a brake read off noise can do is give up a little lead for a frame, where
 // the same mistake made the other way is carried forward as overshoot and has to be handed back.
+//
+// That is how long a reading takes which only just clears its floor, and it is not how long every reading
+// takes. Settling is there because one reading near the floor is not evidence and several agreeing are; a
+// reading that stands several times clear of the floor is already that evidence on its own. The noise on an
+// average falls with the root of how many readings went into it, so a reading k times as clear is worth k
+// squared of the marginal kind, and the settling is shortened by exactly that. See where it is applied.
 const BRAKE_TRUST_MS = 25
 // The window carries two readings of the same braking, and which one is worth having depends entirely on
 // how thickly the device reports. Within the window it is the curvature — a second derivative over the
@@ -298,6 +391,39 @@ const REVERSAL_HORIZON = 0.4
 // enough apart that most windows fall between them, and the fit is believed in full. Anything a hand does
 // deliberately — a corner, a zigzag leg, a throw and a correction — is many windows wide and untouched.
 const REVERSAL_WINDOWS = 2
+// How much of what the hand travels in a frame the lead may take up on that frame, over and above what the
+// ramp gives it. The ramp closes on its target at a rate per unit of time, which is the right rule for a
+// target that is noise and the wrong one for a target that is news: it spends the same tenth of a second on
+// a hand that has just set off across the pad as on a fit that has just wobbled. What tells the two apart is
+// not time. It is whether the hand went anywhere — so the lead is also allowed to move by a share of the
+// distance the device itself reported this frame, and a frame on which nothing was reported buys nothing.
+//
+// Growing costs four pixels of travel for each pixel of lead, so a lead worth thirty milliseconds of the
+// hand's speed is fully there a little over a tenth of a second into the movement, and whatever the fit
+// says it can never get ahead of the hand faster than a quarter of the hand's own speed. Coming back in is
+// allowed the whole of the travel and no more, which is the one rate at which a lead can shrink without
+// the picture moving against the hand: the hand goes out by what it moved, the lead comes in by no more
+// than that, and what is shown stands still at worst. See where they are applied.
+const GROWTH_PER_PX = 0.25
+// The same budget spent on pointing the lead the right way rather than on its size: how far, measured along
+// the arc its tip travels, the lead may be swung round per pixel of travel.
+const SWING_PER_PX = 0.25
+// How far round the lead may be from the heading and still be swung onto it. Within a sixth of a turn it
+// is a lead pointing a little wrong; by a quarter turn it is a lead for a movement the hand is no longer
+// making, and carrying that round to the new heading is inventing motion sideways across the turn. Faded
+// rather than cut between the two, and past a quarter turn left to the ramp, which takes it in through
+// nothing rather than round.
+const SWING_FADE = 2
+// What the fit's answer has to stand clear of before any of that is spent: this many times its own jitter
+// from one frame to the next, and never less than as many counts. The jitter is measured, on the answer
+// itself — a device that reports in bursts moves the answer every frame by the phase of its bursts against
+// the display, a coarse one by its counts, and neither is anything the hand did. Settled over JITTER_MS,
+// and a single frame may raise it only so far, because the event this is here to let through — a hand
+// stopping, a corner — is itself the largest change the answer ever makes, and counted in full it would
+// raise the bar against the next one.
+const JITTER_SNR = 3
+const JITTER_MS = 300
+const JITTER_CLIP = 4
 
 // How long the ramp takes to close on what it is pointed at. A guess from a thin window is smoothed harder
 // than one from a full one: the ramp costs a good device nothing and is the difference between a usable
@@ -333,7 +459,9 @@ export type PredictorOptions = {
    * internal, and clamping absurd single samples belongs on the way in (see `createPointerBuffer`). */
   maxLeadPx?: number
   /** Time constant of the ramp that eases the lead in and out, so a correction is a change of speed
-   * rather than a jump. */
+   * rather than a jump. It governs the frames on which the hand did nothing new: where the hand started,
+   * stopped or turned, the lead also moves by a share of what the hand itself travelled that frame, and no
+   * setting of this slows that. Longer is steadier and a little later. */
   decayMs?: number
 }
 
@@ -378,7 +506,34 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
   let leadX = 0
   let leadY = 0
   let frameMs = 16.7
-  let smoothedAge = 13
+  let smoothedAge = AGE_BEFORE_MEASURING_MS
+  let ageReadings = 0
+  // How far the device has reported the hand moving since the last guess. It is the budget everything
+  // quicker than the ramp is spent out of, so a frame that reported nothing can move the lead no faster
+  // than the ramp does.
+  let movedX = 0
+  let movedY = 0
+  // What the fit says of where the hand will be, as opposed to where it points the ramp to get there.
+  let answerX = 0
+  let answerY = 0
+  // How fast the window says the hand is going, and how far that is believed to be a hand moving at all
+  // rather than counts landing. Both are the fit's, kept for what the travel is allowed to buy.
+  let windowSpeed = 0
+  let windowTrust = 0
+  // The heading the ramp was aimed back along this frame, when it was aimed behind the hand at all.
+  let behindX = 0
+  let behindY = 0
+  // That answer as it was on the last two frames, and how much it has lately been moving about without
+  // going anywhere: the variance of its size in pixels and of its heading in radians, read off the second
+  // difference so that an answer climbing steadily or turning steadily reads as nothing.
+  let lastAnswerX = 0
+  let lastAnswerY = 0
+  let lastAnswerSize = 0
+  let answerSizeBefore = 0
+  let lastAnswerTurn = 0
+  let answersRunning = 0
+  let sizeJitter = 0
+  let headingJitter = 0
   let msSinceInput = 0
   let quietMs = 0
   let lastSeenNewest = 0
@@ -440,6 +595,8 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     }
     cumulativeX += deltaX
     cumulativeY += deltaY
+    movedX += deltaX
+    movedY += deltaY
     times[head] = timeStampMs
     xs[head] = cumulativeX
     ys[head] = cumulativeY
@@ -576,6 +733,8 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     const speed = over > 0 ? travel / over : 0
     const trust = Math.max(0, Math.min(1, (speed - SLOW_PX_PER_MS) / (SURE_PX_PER_MS - SLOW_PX_PER_MS)))
     if (trust === 0) return false
+    windowSpeed = speed
+    windowTrust = trust
 
     const m00 = s2 * s4 - s3 * s3
     const m01 = s1 * s4 - s2 * s3
@@ -732,7 +891,14 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
       bendAlong < 0 && bendFloor > 0
         ? Math.max(0, Math.min(1, (-bendAlong / bendFloor - 1) / (CURVE_SNR - 1))) * slowing
         : 0
-    brakeConfidence += (brakeMeasured - brakeConfidence) * (1 - Math.exp(-deltaMs / BRAKE_TRUST_MS))
+    // Settled as quickly as the reading is clear. One that only just reaches full belief takes the whole of
+    // BRAKE_TRUST_MS, which is what stops a bend sitting on its floor from switching the brake on and off;
+    // one that clears the floor by more is worth the square of how much more in readings of that kind, and
+    // waits that much less. A reading below the floor settles at the ordinary rate, so letting go of a
+    // brake is no quicker than it was.
+    const brakeClear = bendAlong < 0 && bendFloor > 0 ? ((-bendAlong / bendFloor) * slowing) / CURVE_SNR : 0
+    const brakeSettleMs = BRAKE_TRUST_MS / Math.max(1, brakeClear * brakeClear)
+    brakeConfidence += (brakeMeasured - brakeConfidence) * (1 - Math.exp(-deltaMs / brakeSettleMs))
     const brakeTrust = brakeConfidence
     if (bendAlong < 0) {
       alongAcceleration = Math.min(alongAcceleration, -Math.max(0, -bendAlong - bendFloor) * brakeTrust)
@@ -932,6 +1098,11 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     const aimed = travelled + rampLag
     const lowest = stepRate > 0 && heldAlong > 0 ? heldAlong * (1 - 1 / stepRate) : 0
     const distance = aimed >= 0 ? aimed : Math.max(lowest, aimed * slowing)
+    // `lowest` is where the ramp lands the lead it is holding now on zero, and the lead may be shorter than
+    // that by the time the ramp runs, because the hand's own travel is allowed to take it in first. So the
+    // heading is kept, and the lead is held to the hand's side of it after the ramp has run.
+    behindX = distance < 0 ? tx : 0
+    behindY = distance < 0 ? ty : 0
 
     const swept = Math.max(-MAX_TURN_RAD, Math.min(MAX_TURN_RAD, turn * horizon))
     let along = distance
@@ -943,6 +1114,21 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
 
     out.x = (along * tx + across * nx) * trust
     out.y = (along * ty + across * ny) * trust
+
+    // And the answer itself, round the same arc: where the hand is expected to be, with nothing added for
+    // the ramp's sake. The figure above is where to point a filter so that it lands there, which into a stop
+    // is somewhere well behind the hand, and it is the wrong thing to measure a lead against — anything that
+    // moves the lead by more than the filter does has to be told where the hand is going, not where the
+    // filter was being sent.
+    const reached = Math.max(0, travelled)
+    let answerAlong = reached
+    let answerAcross = 0
+    if (Math.abs(swept) > 1e-4) {
+      answerAlong = (reached / swept) * Math.sin(swept)
+      answerAcross = (reached / swept) * (1 - Math.cos(swept))
+    }
+    answerX = (answerAlong * tx + answerAcross * nx) * trust
+    answerY = (answerAlong * ty + answerAcross * ny) * trust
     return true
   }
 
@@ -1031,9 +1217,18 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     // milliseconds of horizon is pixels of lead on a hand that is doing nothing new — measured at four
     // pixels of jump per frame under ordinary frame timing, which is worse than any noise in the fit. The
     // average is the part worth compensating for, so the average is what is used.
+    //
+    // An average that starts from a guess goes on being that guess for as long as it takes to forget it,
+    // and the guess is one rig's figure. So the first readings are averaged plainly — the first taken whole,
+    // the second by half, the n-th by one part in n — until that is slower than the settling, which takes
+    // over from there. Settled from the start instead, a machine handing its events over 2.5ms after they
+    // happened was led as though they were 13ms old for the first third of a second after every reset,
+    // which is ten milliseconds of horizon nobody asked for on the first movement of every session.
     if (hadInput) {
-      const age = Math.max(0, nowMs - newestT)
-      smoothedAge += (age - smoothedAge) * (1 - Math.exp(-deltaMs / AGE_SMOOTHING_MS))
+      ageReadings++
+      const read = Math.max(0, nowMs - newestT)
+      const age = ageReadings > 1 ? Math.min(read, smoothedAge * AGE_MOST + AGE_SLACK_MS) : read
+      smoothedAge += (age - smoothedAge) * Math.max(1 - Math.exp(-deltaMs / AGE_SMOOTHING_MS), 1 / ageReadings)
     }
     const elapsed = hadInput ? smoothedAge : msSinceInput
     const horizon = Math.min(elapsed, MAX_ELAPSED_MS) + leadFrames * frameMs
@@ -1047,10 +1242,15 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
 
     out.x = 0
     out.y = 0
+    answerX = 0
+    answerY = 0
+    behindX = 0
+    behindY = 0
     // Unlike the two above, which the fit assigns outright, the brake is settled across frames — so it is
     // dropped only when there is no guess behind it at all, or a stale brake goes on shortening the ramp
     // through a fade that should run at the ordinary rate.
-    if (!(count > 0 && freshness > 0 && fit(horizon, deltaMs, decayMs))) {
+    const fitted = count > 0 && freshness > 0 && fit(horizon, deltaMs, decayMs)
+    if (!fitted) {
       brakeConfidence = 0
       lastSpeed = -1
       speedTrend = 0
@@ -1064,6 +1264,16 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     if (magnitude > cap && magnitude > 0) {
       targetX = (targetX / magnitude) * cap
       targetY = (targetY / magnitude) * cap
+    }
+
+    // The answer fades with the same silence and stops at the same ceiling as the target pointed at it.
+    answerX *= freshness
+    answerY *= freshness
+    let answerSize = Math.hypot(answerX, answerY)
+    if (answerSize > cap && answerSize > 0) {
+      answerX = (answerX / answerSize) * cap
+      answerY = (answerY / answerSize) * cap
+      answerSize = cap
     }
 
     // The ramp is there to smooth how big the guess is, not which way it points. Easing in world axes
@@ -1111,9 +1321,186 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
       }
     }
 
+    // How much the answer has been moving from frame to frame without going anywhere, which is what it has
+    // to stand clear of before anything quicker than the ramp acts on it. Read off its second difference: a
+    // hand picking up speed moves the answer the same way on every frame and a hand going round turns it the
+    // same way, so both difference away to nothing, and what is left is whatever goes up on one frame and
+    // down on the next. Three readings that have nothing to do with each other leave a second difference
+    // with six times the variance of one of them, so that is what it is divided by.
+    //
+    // A frame may raise the figure only so far. The largest second difference an answer ever makes is a hand
+    // stopping or turning a corner, which is the news this exists to let through, and it is one frame long;
+    // counted whole it would be read as a noisy device for the next third of a second. Never read below one
+    // count, because a figure settled on a hand that has been still, or going dead straight, is settled on
+    // no evidence either way.
+    if (fitted) {
+      const blend = 1 - Math.exp(-deltaMs / JITTER_MS)
+      const grid = countPx * countPx
+      if (answersRunning >= 2) {
+        const bent = answerSize - 2 * lastAnswerSize + answerSizeBefore
+        sizeJitter += (Math.min((bent * bent) / 6, JITTER_CLIP * sizeJitter + grid) - sizeJitter) * blend
+      }
+      let turned = 0
+      if (answersRunning >= 1 && answerSize > countPx && lastAnswerSize > countPx) {
+        turned = Math.atan2(
+          lastAnswerX * answerY - lastAnswerY * answerX,
+          lastAnswerX * answerX + lastAnswerY * answerY,
+        )
+        if (answersRunning >= 2) {
+          const bent = turned - lastAnswerTurn
+          const gridTurn = grid / (answerSize * answerSize)
+          headingJitter += (Math.min((bent * bent) / 6, JITTER_CLIP * headingJitter + gridTurn) - headingJitter) * blend
+        }
+      }
+      lastAnswerTurn = turned
+      answerSizeBefore = lastAnswerSize
+      lastAnswerSize = answerSize
+      lastAnswerX = answerX
+      lastAnswerY = answerY
+      answersRunning++
+    } else {
+      answersRunning = 0
+    }
+
+    // **The lead moves when the hand does.** Everything below this block closes on its target at a rate per
+    // unit of time, and time is the one thing a noisy answer and a hand that has just done something new
+    // have in common. A hand that sets off across the pad is owed its whole lead at once and gets a tenth of
+    // it per frame; a fit that wobbles is owed nothing and gets the same tenth. Shortening the ramp buys the
+    // first by paying for the second, which is the trade `decayMs` is, and there is no setting of it that is
+    // right for both.
+    //
+    // What separates them is distance. A hand that has gone forty pixels since the last frame has changed
+    // what is on screen by forty pixels whatever the lead does, and a few pixels of lead arriving on that
+    // frame are a small change to a large step; the same few pixels arriving on a frame the hand barely
+    // moved are the whole of what the eye sees. So what the ramp has not yet delivered is also closed
+    // directly, by no more than a fixed share of what the device reported the hand to have travelled this
+    // frame, and only as far as it stands clear of the answer's own jitter. A steady hand on a device that
+    // reports in clumps keeps its answer inside that jitter and is left entirely to the ramp, exactly as
+    // before; a hand that starts, stops or turns puts it outside on the first frame, and is followed at the
+    // hand's own pace rather than the ramp's.
+    //
+    // One budget, spent on the heading first and the size second. A lead pointing the wrong way is wrong by
+    // its whole length, and growing it there is spending on the error.
+    const reported = Math.hypot(movedX, movedY)
+    const beforeX = leadX
+    const beforeY = leadY
+    if (fitted && answerSize > countPx && reported > 0) {
+      const headX = answerX / answerSize
+      const headY = answerY / answerSize
+      // What there is to spend: what the device reported, but no more than a frame of travel at the speed
+      // the window says the hand is going, and only as far as the window says it is going at all. A device
+      // that hands over two frames of motion at once has not moved twice as far this frame — it has told us
+      // late — and a lead that takes its share of the whole clump grows on exactly the frame the picture is
+      // already jumping, which is the device's unevenness made worse. And near a crawl a report is as likely
+      // to be a count landing as a hand moving, which is the judgement the answer itself is scaled by.
+      const advance = Math.min(reported, windowSpeed * deltaMs) * windowTrust
+      let budget = advance
+
+      // Round to where the answer points. The turn the path is believed to be making has already carried
+      // the lead with it above, but that turn is an average over a tenth of a second, and a corner is over
+      // in a frame: through a right angle the lead was still pointing down the old leg while the hand was
+      // forty pixels along the new one, and the ramp fetched it round in world axes — in through the inside
+      // of the corner, shrinking on the way and growing back after. Swung, it keeps its length and goes
+      // round the outside, at an arc of at most SWING_PER_PX per pixel the hand travels. How far it is off
+      // the answer's line is measured sideways in pixels, so a short lead needs a wide angle before it
+      // counts and a long one a narrow angle, which is the right way round for a heading read off counts.
+      const held = Math.hypot(leadX, leadY)
+      if (held > countPx) {
+        const cos = (leadX * headX + leadY * headY) / held
+        const sin = (leadX * headY - leadY * headX) / held
+        const aside = held * Math.abs(sin)
+        const jitter = JITTER_SNR * Math.max(Math.sqrt(headingJitter) * held, countPx)
+        if (cos > 0 && aside > jitter) {
+          const angle = Math.atan2(sin, cos) * (1 - jitter / aside) * Math.min(1, cos * SWING_FADE)
+          const arc = held * Math.abs(angle)
+          const spent = Math.min(arc, budget * SWING_PER_PX)
+          const by = arc > 0 ? (angle * spent) / arc : 0
+          const spunX = leadX * Math.cos(by) - leadY * Math.sin(by)
+          leadY = leadX * Math.sin(by) + leadY * Math.cos(by)
+          leadX = spunX
+          budget -= spent / SWING_PER_PX
+        }
+      }
+
+      // Then its length, along the answer's heading, and only as far as the lead already lies along it.
+      // Squared, so a lead a sixth of a turn off the heading is moved by a quarter of what it would be —
+      // adding along one line to a lead lying along another makes it longer without making it more right,
+      // and on a device too sparse to carry a turn at all that was a lead growing straight out of a circle.
+      //
+      // Growing takes a share of the travel and shrinking is allowed all of it, which is the asymmetry
+      // everything else here has: lead that turns out not to have been needed is handed back against the
+      // hand, and lead not yet taken is only lateness.
+      const size = Math.hypot(leadX, leadY)
+      const along = leadX * headX + leadY * headY
+      const inLine = size > NEGLIGIBLE_PX ? (along / size) * (along / size) : 1
+      const jitter = JITTER_SNR * Math.max(Math.sqrt(sizeJitter), countPx)
+      const short = answerSize - along
+      budget = Math.max(0, budget)
+      if (short > jitter) {
+        const step = Math.min(short - jitter, budget * GROWTH_PER_PX) * inLine
+        leadX += headX * step
+        leadY += headY * step
+        // Along the heading is not along the lead, so a lead off to one side can be made longer than the
+        // answer it is growing towards — and the answer is what the ceiling was applied to.
+        const ceiling = Math.max(cap, size)
+        const grown = Math.hypot(leadX, leadY)
+        if (grown > ceiling) {
+          leadX *= ceiling / grown
+          leadY *= ceiling / grown
+        }
+      } else if (short < -jitter) {
+        const step = Math.min(-short - jitter, budget) * inLine
+        leadX -= headX * step
+        leadY -= headY * step
+      }
+    }
+
     const rate = 1 - Math.exp(-deltaMs / rampLength(decayMs, confidence))
     leadX += (targetX - leadX) * rate
     leadY += (targetY - leadY) * rate
+    // The aim behind the hand was bounded by where it would land the lead the fit saw, and the travel has
+    // had its say since. Whatever that leaves on the far side of the hand is not a guess anybody made.
+    if (behindX !== 0 || behindY !== 0) {
+      const along = leadX * behindX + leadY * behindY
+      if (along < 0) {
+        leadX -= along * behindX
+        leadY -= along * behindY
+      }
+    }
+
+    // **And it comes in no faster than the hand went out.** What is shown is where the hand was reported
+    // plus the lead, so on a frame the hand moved ten pixels forward a lead that falls by fifteen has walked
+    // the picture five pixels backwards with the hand still going forwards. That is the kick, and on a mouse
+    // that reports many times a frame most of it happened on these frames: the hand's last few reports into
+    // a stop, each a pixel or two, with the brake pulling the lead in by ten.
+    //
+    // So on a frame that carried motion the lead may give back, along the way the hand went, as much as the
+    // hand went and no more. At worst the picture stands still for a frame while the hand's own travel is
+    // taken out of the lead instead of being shown twice; it does not go back. What is left over when the
+    // hand is finally still is eased out as it always was, and a hand that turns round is not held to this
+    // at all, because a lead collapsing behind a hand going the other way is the picture following it.
+    //
+    // Measured on the mice that report many times a frame, which is where it binds: the picture moves against
+    // the hand three fifths less than it did before any of this, where the block above without this rule
+    // made it twice as much — a lead taken in by the whole of the hand's travel is taken in fastest on
+    // exactly these frames. The price is paid after the stop. What the hand's last reports were not allowed
+    // to take out is still there when it comes to rest, and the picture drifts a third further with the hand
+    // still than it would without the rule, which is a fifth less than it used to. On a device that reports
+    // in bursts the kick is on the empty frames between them, where there is no travel to hold the lead to,
+    // and none of the columns that watch the picture moves there by more than 2%.
+    if (hadInput && reported > 0) {
+      const changeX = leadX - beforeX
+      const changeY = leadY - beforeY
+      const against = -(changeX * movedX + changeY * movedY) / reported
+      if (against > reported) {
+        const kept = reported / against
+        leadX = beforeX + changeX * kept
+        leadY = beforeY + changeY * kept
+      }
+    }
+    movedX = 0
+    movedY = 0
+
     if (Math.abs(leadX) < NEGLIGIBLE_PX) leadX = 0
     if (Math.abs(leadY) < NEGLIGIBLE_PX) leadY = 0
 
@@ -1132,7 +1519,24 @@ export const createPointerPredictor = (options: PredictorOptions = {}) => {
     clear()
     leadX = 0
     leadY = 0
-    smoothedAge = 13
+    smoothedAge = AGE_BEFORE_MEASURING_MS
+    ageReadings = 0
+    movedX = 0
+    movedY = 0
+    answerX = 0
+    answerY = 0
+    windowSpeed = 0
+    windowTrust = 0
+    behindX = 0
+    behindY = 0
+    lastAnswerX = 0
+    lastAnswerY = 0
+    lastAnswerSize = 0
+    answerSizeBefore = 0
+    lastAnswerTurn = 0
+    answersRunning = 0
+    sizeJitter = 0
+    headingJitter = 0
     msSinceInput = 0
     quietMs = 0
     lastSeenNewest = 0

@@ -125,15 +125,29 @@ Measured on that same capture, at 60Hz:
 | 60 (default) | 4.4px                                    | 22.4px    |
 | 100          | 2.7px                                    | 17.9px    |
 
-The default was 30 and is now 60, chosen the way `leadFrames` was: by eye, on the rig, against the cursor.
-Across every device and shape the rig has, the longer ramp moves every artefact the right way — the size of
-the guess steps 21% less between frames, it changes speed 19% less, it overshoots 11% less, it moves against
-the hand 5% less, and a ratchet keeps 13% less of it for good. What it costs is accuracy: the guess removes
-about 52% of the lateness where the shorter ramp removed 57%, and a hand that reverses hard takes a few more
-frames to be led the other way.
+**That table was taken before the lead was made to [move with the hand](#how-the-prediction-works), and has
+not been taken again.** The capture is not in the repository, and a figure off real hardware is not one to
+restate from a model. What the model says to expect of it: on the modelled Bluetooth mouse the
+[replay](#changing-the-prediction) uses, across every shape, the same two columns read 1.5px and 33px, 1.0px
+and 29px, 0.7px and 26px under the predictor the table was taken with, and 1.6px and 34px, 1.1px and 33px,
+0.9px and 31px now. A modelled hand is far steadier than a real one, so those are smaller figures than the
+table's and only the change between them carries over. The ramp trades less than it did, in both directions:
+a longer one no longer costs a fifth of the lead, and it no longer buys as much steadiness, because the
+frames the lead moves most on are now the ones the hand did something on, and those are not the ramp's to
+slow.
 
-Shorter is still right for a hand that wants the marker welded to the cursor. `?decay=` on the
-[rig](#the-rig) flips between them while you watch.
+The default was 30 and is now 60, chosen the way `leadFrames` was: by eye, on the rig, against the cursor.
+Across every device and shape the rig has, the longer ramp makes the size of the guess step 14% less between
+frames and change speed 11% less, and a ratchet keeps 5% less of it for good; how far it overshoots, moves
+against the hand, or drifts with the hand still are all within 3% either way. What it costs is two points of
+accuracy — the guess removes about 59% of the lateness at 60 where it removes 61% at 30 — and a hand that
+reverses hard takes a frame or two more to be led the other way.
+
+That choice was made by eye before the lead moved with the hand, and what it was choosing between has changed
+underneath it: the steps the longer ramp was picked to calm are smaller on an ordinary frame than they were
+and larger on the frames a hand starts, stops or turns. It has not been looked at again on the rig, which is
+the only place it can be. `?decay=` on the [rig](#the-rig) flips between them while you watch, and shorter is
+still right for a hand that wants the marker welded to the cursor.
 
 `?raw=1` on the [rig](#the-rig) logs every sample the predictor is fed, which is how the figures above were
 taken. If something looks wrong on a device, that is the thing to capture.
@@ -178,11 +192,11 @@ Guesses where the pointer will be when the frame reaches the screen.
 const predictor = createPointerPredictor({ leadFrames: 1, maxLeadPx: 100, decayMs: 60 })
 ```
 
-| option       | default | meaning                                                                                                                                 |
-| ------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `leadFrames` | `1`     | How many display refreshes ahead to guess. See [above](#choosing-leadframes).                                                           |
-| `maxLeadPx`  | `100`   | How far you are willing to be led, whatever the samples say. Applied to the vector, not to each axis, or a diagonal gets it twice over. |
-| `decayMs`    | `60`    | Time constant of the ramp that eases the lead in and out, so a correction is a change of speed rather than a jump.                      |
+| option       | default | meaning                                                                                                                                                                                                     |
+| ------------ | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leadFrames` | `1`     | How many display refreshes ahead to guess. See [above](#choosing-leadframes).                                                                                                                               |
+| `maxLeadPx`  | `100`   | How far you are willing to be led, whatever the samples say. Applied to the vector, not to each axis, or a diagonal gets it twice over.                                                                     |
+| `decayMs`    | `60`    | Time constant of the ramp that eases the lead in and out wherever the hand's own travel is not already moving it. Longer is steadier and a little later; see [above](#if-the-guess-looks-like-it-stutters). |
 
 Exported as `DEFAULT_LEAD_FRAMES`, `DEFAULT_MAX_LEAD_PX`, `DEFAULT_DECAY_MS`.
 
@@ -262,6 +276,14 @@ window, the second differences first derivatives over several frames and still r
 its own noise. Whichever brakes harder wins, so a thick window is unaffected and a thin one gets a stop it
 would otherwise never have seen.
 
+**And as fast as the reading is clear.** Settling a judgement over several frames is for readings that only
+just clear their noise floor, where one is not evidence and several agreeing are. A reading that stands
+several times clear is already those several — the noise on an average falls with the root of how many
+readings went into it, so one `k` times as clear is worth `k²` of the marginal kind and waits that much less.
+A hand coming off a flick on a mouse reporting many times a frame clears the floor several times over on the
+first frame it slows, and used to wait the same 25ms as a bend that might have been nothing: a seventh of the
+overshoot on such a mouse, and a third of what the picture moved against the hand.
+
 **A corner is not a stop, and telling them apart needs the other axis.** Along the heading the hand was
 going, a corner takes its speed away faster than any stop does — so braking, which is deliberately believed
 on thin evidence and acted on at once, fires on a hand that has not slowed by a pixel per second. What
@@ -275,6 +297,51 @@ faster than at any other time. That lag is a known quantity rather than somethin
 a noisy signal, so it is subtracted outright instead of being filtered away, and the smoothing a shaky device
 depends on is kept whole. On a hand at constant speed there is nothing to subtract and the guess is
 unchanged, bit for bit.
+
+**The lead moves when the hand does.** A ramp closes on its target at a rate per unit of time, which is the
+right rule for a target that is noise and the wrong one for a target that is news — and time is the one thing
+the two have in common. A hand that has just set off across the pad is owed its whole lead and gets a tenth
+of it a frame; a fit that has just wobbled is owed nothing and gets the same tenth. Shortening the ramp buys
+the first by paying for the second. What separates them is distance: a hand that went forty pixels since the
+last frame has moved the picture forty pixels whatever the lead does, so a few pixels of lead arriving on
+that frame are a small change to a large step, where the same few pixels on a frame the hand barely moved are
+all the eye sees. So what the ramp has not yet delivered is also closed directly, out of a budget that is the
+distance the device reported this frame: a quarter of it may swing the lead round onto the heading the fit
+now reads, a quarter of what that leaves may lengthen it, and all of what that leaves may take it back in.
+Only the part of the gap that stands clear of the answer's own frame-to-frame jitter counts, and that jitter
+is measured — so a steady hand is left to the ramp exactly as before, and a frame that reported nothing buys
+nothing.
+
+A tenth of a second after a hand sets off, a wired mouse holds 94% of the lead it will settle at where it
+held 47%, and a Bluetooth one 60% where it held 27%. Through a right angle at speed the lead points down the
+new leg four frames later on a wired mouse where it took seven, and eight frames later on the slowest radio
+where it took sixteen. Across 36 shapes on 11 devices the guess removes about 59% of the lateness where it
+removed 52%, and every point of that is this.
+
+**It is paid for in how much the lead itself moves.** Its size now steps by what the hand does rather than by
+what the ramp allows: across the same board the largest step in a frame is 57% larger and the largest change
+of speed 65% larger, and a [ratchet](#createleadratchet) keeps 15% more of it for good. On an ordinary frame
+the lead is steadier than it was — the median change in its size fell by between a quarter and a half on each
+device the figures are quoted at — and on the busiest twentieth of frames it moves a third to two thirds
+more. Those are frames the hand itself stepped further on, which is why the columns that watch the picture
+rather than the lead moved far less: its worst overshoot is 1% larger and its worst jump in a frame 4%
+larger, and it moves against the hand, or with the hand still, 7% less. Where the overshoot went up is on
+devices that report late and hands that stop within a fifth of a second of starting — six short bursts on the
+slowest radio overshoot by 27px where they overshot by 17 — because a lead that arrives with the hand has
+arrived by the time the hand stops.
+
+Whether a lead that keeps up reads as a lead that stutters is a question for the eye, on the
+[rig](#the-rig), and it has not been asked there. The share of the travel the lead may grow by is one
+constant, `GROWTH_PER_PX`; at zero the guess still removes about 55% of the lateness, with a tenth less
+overshoot and a fifth less drift after a stop than it had before, and a ratchet keeps what it used to.
+
+**And it comes in no faster than the hand went out.** What is shown is where the hand was reported plus the
+lead, so on a frame the hand went ten pixels forward, a lead that falls by fifteen has walked the picture five
+pixels back with the hand still going forwards. On a frame that carried motion the lead may therefore give
+back, along the way the hand went, as much as the hand went and no more: at worst the picture stands still
+for a frame. On a mouse reporting many times a frame the picture moves against the hand three fifths less
+than it did. The price is paid after the stop, where what was not taken in is eased out with the hand already
+at rest — a third more drift there than without the rule, and still a fifth less than before.
 
 The rest is mostly about not believing noise:
 
@@ -303,6 +370,15 @@ The rest is mostly about not believing noise:
   grew a fifth on it, which is the one frame the eye gets before freshness starts discounting it.
 - **A hitch is not a change of refresh interval**, and the age of the newest sample is averaged rather than
   taken raw — a few milliseconds of horizon is pixels of lead on a hand doing nothing new.
+- **That age is measured from the first event, and no reading of it may say it has doubled.** An average that
+  starts from a guess goes on being the guess until it is forgotten, and the guess was one rig's 13ms: on a
+  machine delivering its events 2.5ms late that is ten milliseconds of horizon nobody asked for, for a third
+  of a second after every reset. It went unseen while the ramp took that long to deliver any lead; with the
+  lead arriving at the pace of the hand, a wired mouse's first movement was led a fifth too far. So the first
+  readings are averaged plainly, the n-th by one part in n. And the newest sample of a moving hand is never
+  more than a report older than the machine's own delay, so a reading over twice the average is not the
+  machine slowing down — it is the hand having stopped partway through the frame, and counted as age it asked
+  for more lead on the one frame that should ask for less.
 - **The turn is believed on its own evidence, and on several readings of it.** It used to be gated by how far
   the parabola was believed as well — a worse measurement of the same thing, which sits near a half on a
   window holding four samples. Two half-open gates left the arc bending at a quarter of the rate the hand was
@@ -366,7 +442,7 @@ The rig above is the only way to see presentation latency, and it needs a hand, 
 Everything else is measured off a replay instead, so the fit can be changed and judged without one:
 
 ```bash
-bun test                       # 30 shapes × 9 devices, against floors that were measured
+bun test                       # 36 shapes × 11 devices, against floors that were measured
 bun run bench                  # the same runs, printed as numbers
 bun run bench circle --all     # one family of shapes, on every device
 bun run bench --save before.json

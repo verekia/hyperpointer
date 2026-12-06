@@ -42,22 +42,31 @@ describe('every device', () => {
   // then given room. The ordering is the interesting part: it tracks how often the device reports and
   // nothing else — the low-DPI mouse sits with the other devices of its rate rather than thirty times worse
   // than them, which is the whole of what measuring the count size bought.
+  //
+  // The fast figures on everything that reports at least once a frame are a quarter to two thirds lower
+  // than the ramp alone had them, and it is not the guess having become smoother. Scoring starts 600ms into
+  // the drag, and until now the lead was still arriving then: a hand holding its speed gives the ramp
+  // nothing to track, so it runs at four times `decayMs` and leaves the last pixel to come in at a fifteenth
+  // of a pixel a frame. Most of the lead gets there with the hand's own travel now, inside the first tenth
+  // of a second, so these measure more of the wobble and less of the tail of the climb. Scored from two
+  // seconds in, every device reads what it read before to within a thousandth of a pixel: a steady hand
+  // keeps the fit's answer inside its own jitter, where nothing but the ramp is allowed to act on it.
   const STEADY: Record<string, { fast: number; slow: number; gain: number }> = {
-    wired: { fast: 0.09, slow: 0.05, gain: 0.06 },
-    '8KHz mouse': { fast: 0.07, slow: 0.04, gain: 0.05 },
-    '500Hz mouse': { fast: 0.09, slow: 0.05, gain: 0.08 },
-    '125Hz mouse': { fast: 0.22, slow: 0.07, gain: 0.13 },
-    trackpad: { fast: 0.25, slow: 0.08, gain: 0.16 },
-    bluetooth: { fast: 0.58, slow: 0.13, gain: 0.27 },
-    'slow radio': { fast: 0.48, slow: 0.14, gain: 0.35 },
-    'low-DPI mouse': { fast: 0.3, slow: 0.1, gain: 0.22 },
+    wired: { fast: 0.055, slow: 0.05, gain: 0.06 },
+    '8KHz mouse': { fast: 0.025, slow: 0.04, gain: 0.05 },
+    '500Hz mouse': { fast: 0.045, slow: 0.05, gain: 0.08 },
+    '125Hz mouse': { fast: 0.13, slow: 0.07, gain: 0.13 },
+    trackpad: { fast: 0.13, slow: 0.08, gain: 0.16 },
+    bluetooth: { fast: 0.45, slow: 0.13, gain: 0.27 },
+    'slow radio': { fast: 0.35, slow: 0.14, gain: 0.35 },
+    'low-DPI mouse': { fast: 0.21, slow: 0.09, gain: 0.22 },
     // Wide counts and a radio together, with the counts not landing on whole pixels so their size cannot be
     // read off a shared divisor at all. It sits with the other radio devices on a fast drag, which is what
     // reading the size off the scatter instead bought — before that it was three times worse than any of
     // them. A slow drag is where it stays hard: a count every 25ms is most of a window, and there is no
     // amount of measurement that puts more of them in one.
     'coarse radio': { fast: 0.6, slow: 1.23, gain: 0.3 },
-    'half-pixel mouse': { fast: 0.11, slow: 0.04, gain: 0.08 },
+    'half-pixel mouse': { fast: 0.05, slow: 0.04, gain: 0.08 },
     sparse: { fast: 0.53, slow: 0.13, gain: 0.28 },
   }
 
@@ -104,15 +113,18 @@ describe('every device', () => {
     // A three-frame stall at 60Hz is 50ms, which is close enough to a plausible refresh interval to be taken
     // for one. Believing it moves the horizon by two frames and hands over pixels of lead on the frame after
     // every stall.
+    //
+    // Re-measured with the lead following the hand's travel. Eight of the eleven fell, the slow radio's from
+    // 1.1px to 0.4, two did not move, and the sparse device's rose by a twentieth of a pixel.
     const ALLOWED: Record<string, number> = {
-      wired: 0.28,
-      '8KHz mouse': 0.26,
-      '500Hz mouse': 0.27,
-      '125Hz mouse': 0.38,
-      trackpad: 0.55,
+      wired: 0.22,
+      '8KHz mouse': 0.17,
+      '500Hz mouse': 0.19,
+      '125Hz mouse': 0.2,
+      trackpad: 0.3,
       bluetooth: 0.72,
-      'slow radio': 1.53,
-      'low-DPI mouse': 0.53,
+      'slow radio': 0.5,
+      'low-DPI mouse': 0.37,
       'coarse radio': 0.97,
       'half-pixel mouse': 0.25,
       sparse: 0.97,
@@ -139,15 +151,51 @@ describe('every device', () => {
     // ...and then stops, because a sample two frames old is not news.
     expect(leads[3]!.run.meanLead).toBeLessThan(42)
     for (const { run } of leads) {
-      expect(run.worstSizeStep).toBeLessThan(0.42)
+      // A lead covering 30ms of lateness is 37px, and the ramp was still bringing the last three of them in
+      // when the scoring starts, at a third of a pixel a frame. They are there by then now, and this is a
+      // fifth of what it was.
+      expect(run.worstSizeStep).toBeLessThan(0.08)
       expect(run.gain).toBeLessThan(0.45)
     }
 
     // And a stop is still a stop when everything about it arrives late.
     for (const device of [WIRED, TRACKPAD]) {
       const stop = replay({ path: flick(2.6, 20, 800, 150), device, durationMs: 1350, deliveryLagMs: 30 })
-      expect(stop.worstOvershoot).toBeLessThan(40)
-      expect(stop.phantom).toBeLessThan(30)
+      expect(stop.worstOvershoot).toBeLessThan(28)
+      expect(stop.phantom).toBeLessThan(18)
+    }
+  })
+
+  test('how late the events arrive is measured from the first of them, not assumed until it is forgotten', () => {
+    // The age the horizon starts from is an average, and an average has to start somewhere: 13ms, which is
+    // one rig's figure. Settled from there at the rate that suits a wandering reading, it goes on being 13ms
+    // for a third of a second after every reset — on a machine handing its events over 2ms after they
+    // happened, that is eleven milliseconds of horizon nobody asked for, on the first movement of every
+    // session. It did not show while the ramp took longer than that to deliver any lead at all. With the
+    // lead arriving at the pace of the hand it does: a wired mouse held a fifth more than the lead it
+    // settles at, a tenth of a second into its first movement.
+    //
+    // So the first readings are averaged plainly, the n-th by one part in n, until that is slower than the
+    // settling. What is asked here is both halves of it at once, on the first movement after a reset: the
+    // lead never stands above what it settles at by more than the wobble, however promptly the machine
+    // delivers, and three tenths of a second in it is all but there — where it used to be between two
+    // thirds and five sixths of the way.
+    for (const device of [WIRED, TRACKPAD, BLUETOOTH]) {
+      for (const deliveryLagMs of [0.5, 2, 6]) {
+        const sizes: { at: number; size: number }[] = []
+        replay({
+          path: piecewise([hold(100), glide(2, 30, 3000)]),
+          device,
+          durationMs: 2500,
+          deliveryLagMs,
+          onFrame: frame => sizes.push({ at: frame.frameAt, size: Math.hypot(frame.lead.x, frame.lead.y) }),
+        })
+        const settled = sizes.filter(frame => frame.at > 1500)
+        const settledAt = settled.reduce((sum, frame) => sum + frame.size, 0) / settled.length
+        const early = Math.max(...sizes.filter(frame => frame.at < 500).map(frame => frame.size))
+        expect(early).toBeLessThan(settledAt * 1.06)
+        expect(sizes.find(frame => frame.at >= 400)?.size ?? 0).toBeGreaterThan(settledAt * 0.88)
+      }
     }
   })
 
@@ -220,9 +268,13 @@ describe('every device', () => {
   test('a device nobody would call fast still gets a guess worth having', () => {
     // One report every 25ms with 4ms of wander: most frames see nothing at all and the window holds two or
     // three samples. It cannot be as good as a wired mouse and it must not be useless.
+    //
+    // The flick is the one that moved, from a third of the lateness left to under a quarter: this device
+    // was the latest of all to be told a hand had stopped, and the lead it was holding then is now taken in
+    // by what the hand's last reports travelled.
     for (const path of [steady(0.8, 30), flick(2.6, 20, 800, 150)]) {
       const metrics = replay({ path, device: SPARSE, durationMs: 2500 })
-      expect(metrics.gain).toBeLessThan(0.45)
+      expect(metrics.gain).toBeLessThan(0.3)
     }
   })
 })
@@ -299,12 +351,23 @@ describe('a device whose counts are wider than a pixel', () => {
     // already measured would give most of this back without believing any more of the curvature. That is a
     // change to how every device extrapolates, so it is a separate one, and these are the numbers it would
     // have to beat.
+    //
+    // It has been tried since, and it does not beat them. Advancing the heading by half a window of the turn,
+    // as far as the parabola is not already believed, takes this device's mean over the whole board from
+    // 0.466 to 0.452 and the coarse radio's from 0.508 to 0.501 — and costs the devices that can carry a
+    // curvature a little each, and the coarse radio a tenth more picture moving against the hand, so the
+    // board as a whole does not move. Advancing it in full, believed or not, costs the board 0.02 and half as
+    // much again against the hand.
+    //
+    // What did move two of these is the lead being swung onto the heading the fit reports at the pace the
+    // hand travels, rather than waiting for the settled turn to carry it there: the spiral from 0.58 to 0.44
+    // and the figure eight from 0.92 to 0.74, which are the two shapes whose turn keeps changing.
     for (const [name, gain] of [
       ['circle', 0.95],
       ['circle, hand-drawn', 0.94],
       ['circle, tight and fast', 1],
-      ['spiral', 0.81],
-      ['figure eight', 0.95],
+      ['spiral', 0.56],
+      ['figure eight', 0.93],
       ['serpentine', 0.6],
       ['wide slow arc', 0.31],
     ] as const) {
@@ -316,8 +379,11 @@ describe('a device whose counts are wider than a pixel', () => {
         scoreAfterMs: scenario.scoreAfterMs,
       })
       expect(metrics.gain).toBeLessThanOrEqual(gain)
-      // Whatever it costs in lateness, it may not be bought back as shake.
-      expect(metrics.worstSizeStep).toBeLessThan(3)
+      // Whatever it costs in lateness, it may not be bought back as shake. The figure eight is the one that
+      // sets this, at 3.1px where it was 1.4: twice a lap the turn changes hands, and what the lead is short
+      // along the new heading comes in at the hand's pace rather than the ramp's. Swinging it there first is
+      // what holds that to 3.1 — grown along a heading it was not yet on, it was 6.1.
+      expect(metrics.worstSizeStep).toBeLessThan(4)
     }
   })
 
@@ -449,11 +515,17 @@ describe('every refresh rate', () => {
     test(`${rate.name}: steady motion is steady and stopping is not overshot`, () => {
       // Both figures are held at every rate rather than at 60Hz alone, because everything the ramp and the
       // horizon do is written in milliseconds and a shorter frame is a different number of them.
+      //
+      // The stop is where the rates now differ. What the lead comes in by is the travel each frame reports,
+      // so the longer the frame the more of a stop is over inside one of them: at 30Hz this flick ends 13px
+      // past the hand where it ended 29, at 60Hz 23 where it ended 33, and at 120Hz and above — where a
+      // frame is shorter than the bluetooth mouse's own silences, and it is that device's figure — about a
+      // pixel under where it was.
       const LIMITS: Record<string, { size: number; gain: number; over: number; still: number }> = {
-        '30Hz': { size: 1, gain: 0.19, over: 33, still: 14 },
-        '60Hz': { size: 0.75, gain: 0.28, over: 38, still: 11 },
-        '120Hz': { size: 0.5, gain: 0.43, over: 30, still: 9 },
-        '144Hz': { size: 0.62, gain: 0.45, over: 29, still: 9 },
+        '30Hz': { size: 0.6, gain: 0.19, over: 17, still: 6 },
+        '60Hz': { size: 0.45, gain: 0.28, over: 29, still: 7.5 },
+        '120Hz': { size: 0.5, gain: 0.43, over: 30, still: 7.5 },
+        '144Hz': { size: 0.62, gain: 0.45, over: 29, still: 7 },
       }
       const limits = LIMITS[rate.name]!
       for (const device of [WIRED, TRACKPAD, BLUETOOTH]) {
@@ -485,18 +557,39 @@ describe('the caller settings', () => {
     }
   })
 
-  test('a longer ramp buys steadiness and pays for it in overshoot', () => {
+  test('a longer ramp buys steadiness, and pays for it at a stop only where frames arrive empty', () => {
     // The ramp is the caller's feel setting, and the trade it makes has a direction: smoothing the guess
     // harder means arriving later at a stop, which is overshoot and picture moving under a still hand. If a
     // change ever makes both ends better at once, something else has moved and this test should be the one
     // to say so.
+    //
+    // Something else moved, and this is it saying so. On a frame that carries a report the lead comes in by
+    // what the hand travelled, whatever the ramp is set to — so on a device that reports every frame a stop
+    // no longer waits for the ramp at all. The trackpad ends this flick 15px past the hand with 5ms of ramp,
+    // 14.5 with 50 and 14.3 with 200, and a pixel and a half of picture moves under the still hand at all
+    // three, where 50ms used to cost it 19px and eight. The steadiness is bought as it was, and can be seen
+    // further up than it could: at 200ms the lead used to be still arriving when the scoring started, which
+    // read as less steady than 30.
+    //
+    // What the ramp still decides is the frames nothing arrived on, and on a device that reports in bursts
+    // those are a third of the frames in any stop. So the trade is pinned there, where it still has its
+    // direction, and the trackpad is pinned to not having one.
     const smooth = (decayMs: number) => replay({ path: steady(0.8, 30), device: TRACKPAD, durationMs: 2500, decayMs })
-    const stop = (decayMs: number) =>
-      replay({ path: flick(2.6, 20, 800, 150), device: TRACKPAD, durationMs: 1350, decayMs })
+    const stop = (device: typeof TRACKPAD, decayMs: number) =>
+      replay({ path: flick(2.6, 20, 800, 150), device, durationMs: 1350, decayMs })
 
     expect(smooth(5).worstSizeStep).toBeGreaterThan(smooth(30).worstSizeStep * 2)
-    expect(stop(5).worstOvershoot).toBeLessThan(stop(50).worstOvershoot)
-    expect(stop(5).phantom).toBeLessThan(stop(50).phantom)
+    expect(smooth(30).worstSizeStep).toBeGreaterThan(smooth(200).worstSizeStep * 2)
+
+    expect(stop(BLUETOOTH, 5).worstOvershoot).toBeLessThan(stop(BLUETOOTH, 50).worstOvershoot)
+    expect(stop(BLUETOOTH, 5).phantom).toBeLessThan(stop(BLUETOOTH, 50).phantom)
+    expect(stop(BLUETOOTH, 50).phantom).toBeLessThan(stop(BLUETOOTH, 200).phantom)
+
+    const settings = [5, 50, 200].map(decayMs => stop(TRACKPAD, decayMs))
+    const overshoots = settings.map(run => run.worstOvershoot)
+    const stills = settings.map(run => run.phantom)
+    expect(Math.max(...overshoots) - Math.min(...overshoots)).toBeLessThan(1.5)
+    expect(Math.max(...stills) - Math.min(...stills)).toBeLessThan(0.5)
   })
 
   test('maxLeadPx is exact, and applies to the vector rather than to each axis', () => {
