@@ -1,10 +1,24 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { createPointerPredictor, DEFAULT_MAX_LEAD_PX, DEFAULT_DECAY_MS, DEFAULT_LEAD_FRAMES } from '../predictor.js'
-import { AGE, BLUETOOTH, circle, FRAME, flick, replay, shake, SLOW_RADIO, steady, TRACKPAD, WIRED } from './harness.js'
+import { createPointerPredictor, DEFAULT_DECAY_MS } from '../predictor.js'
+import {
+  AGE,
+  BLUETOOTH,
+  BOARD_MAX_LEAD_PX,
+  circle,
+  FRAME,
+  flick,
+  LEAD_FRAMES,
+  replay,
+  shake,
+  SLOW_RADIO,
+  steady,
+  TRACKPAD,
+  WIRED,
+} from './harness.js'
 
 // Track what ships, so the floor is the floor of the thing that ships.
-const LEAD_FRAMES = DEFAULT_LEAD_FRAMES
+const DEFAULT_MAX_LEAD_PX = BOARD_MAX_LEAD_PX
 const DECAY = 20
 const CAP = 40
 const SAMPLES_PER_FRAME = 16 // a 1000Hz mouse, which is what puts several samples in one frame

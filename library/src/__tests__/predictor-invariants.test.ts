@@ -1,8 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 
 import { createPointerBuffer } from '../pointer.js'
-import { createPointerPredictor, DEFAULT_DECAY_MS, DEFAULT_LEAD_FRAMES, DEFAULT_MAX_LEAD_PX } from '../predictor.js'
-import { ALL_DEVICES, circle, FRAME, flick, replay, SCENARIOS, steady, WIRED, type Path } from './harness.js'
+import { createPointerPredictor, DEFAULT_DECAY_MS } from '../predictor.js'
+import {
+  ALL_DEVICES,
+  BOARD_MAX_LEAD_PX,
+  circle,
+  FRAME,
+  flick,
+  LEAD_FRAMES,
+  replay,
+  SCENARIOS,
+  steady,
+  WIRED,
+  type Path,
+} from './harness.js'
 
 // The things that have to be true of every answer, whatever the hand did and whatever reported it, and the
 // inputs that are not a hand at all.
@@ -11,8 +23,8 @@ import { ALL_DEVICES, circle, FRAME, flick, replay, SCENARIOS, steady, WIRED, ty
 // somewhere impossible, return something that is not a number, depend on which way round the screen is, or
 // blow up on a device having a bad moment. A floor can be argued about; none of these can.
 
-const uncapped = { leadFrames: DEFAULT_LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: Number.MAX_SAFE_INTEGER }
-const shipped = { leadFrames: DEFAULT_LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: DEFAULT_MAX_LEAD_PX }
+const uncapped = { leadFrames: LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: Number.MAX_SAFE_INTEGER }
+const shipped = { leadFrames: LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: BOARD_MAX_LEAD_PX }
 
 /** The same hand, reflected in the X axis. */
 const mirror =
@@ -160,7 +172,7 @@ describe('inputs that are not a hand', () => {
     ])
     const lead = predictor.update({ nowMs: 1013, deltaMs: FRAME, ...shipped })
     expect(Number.isFinite(lead.x)).toBe(true)
-    expect(Math.hypot(lead.x, lead.y)).toBeLessThanOrEqual(DEFAULT_MAX_LEAD_PX + 1e-9)
+    expect(Math.hypot(lead.x, lead.y)).toBeLessThanOrEqual(BOARD_MAX_LEAD_PX + 1e-9)
   })
 
   test('two frames landing on the same clock reading', () => {
@@ -220,7 +232,7 @@ describe('inputs that are not a hand', () => {
     const lead = predictor.update({ nowMs: 1200, deltaMs: FRAME, ...shipped })
     expect(Number.isFinite(lead.x)).toBe(true)
     expect(lead.x).toBeGreaterThan(0)
-    expect(lead.x).toBeLessThanOrEqual(DEFAULT_MAX_LEAD_PX)
+    expect(lead.x).toBeLessThanOrEqual(BOARD_MAX_LEAD_PX)
   })
 
   test('samples that arrive out of order', () => {

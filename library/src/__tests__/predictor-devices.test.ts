@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createPointerPredictor, DEFAULT_DECAY_MS, DEFAULT_LEAD_FRAMES, DEFAULT_MAX_LEAD_PX } from '../predictor.js'
+import { createPointerPredictor, DEFAULT_DECAY_MS } from '../predictor.js'
 import {
   ALL_DEVICES,
   BLUETOOTH,
+  BOARD_MAX_LEAD_PX,
   COARSE,
   COARSE_RADIO,
   FINE,
@@ -15,6 +16,7 @@ import {
   HZ_60,
   FRAME,
   hold,
+  LEAD_FRAMES,
   piecewise,
   replay,
   SCENARIOS,
@@ -35,7 +37,7 @@ import {
 // refreshes because the delay it covers is a count of refreshes, so the same setting has to mean half as
 // long on a 120Hz screen and the figures have to hold there too.
 
-const SHIPPED = { leadFrames: DEFAULT_LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: DEFAULT_MAX_LEAD_PX }
+const SHIPPED = { leadFrames: LEAD_FRAMES, decayMs: DEFAULT_DECAY_MS, maxLeadPx: BOARD_MAX_LEAD_PX }
 
 describe('every device', () => {
   // How much the size of the guess may jump in one frame, on a hand that is doing nothing new. Measured,

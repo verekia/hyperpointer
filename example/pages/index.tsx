@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 import {
+  createLeadRatchet,
   createPointerBuffer,
   createPointerPredictor,
   DEFAULT_DECAY_MS,
+  DEFAULT_RATCHET_DRAIN,
   DEFAULT_LEAD_FRAMES,
   DEFAULT_MAX_LEAD_PX,
 } from 'hyperpointer'
@@ -45,6 +47,15 @@ type Settings = {
   hideCursor: boolean
   hideReported: boolean
   hidePredicted: boolean
+  /** Draws the lead the way a locked-pointer camera keeps it — through `createLeadRatchet`, growth only —
+   * instead of applying all of it. The ring then sits where such a camera would be pointing, which drifts
+   * off the cursor by whatever the ratchet keeps; that drift is the thing being looked at. */
+  camera: boolean
+  /** The ratchet's drain, in camera mode: 0 is the pure ratchet. */
+  drain: number
+  /** In camera mode, forget the kept lead after the hand has been still this long, so a long session does
+   * not walk the ring off the page. 0 never forgets, which is what a game does. */
+  rezeroMs: number
 }
 
 // About twenty seconds of a fast mouse, which is far more hand than anyone moves in one go.
@@ -86,7 +97,9 @@ const RING_RADII = [11, 16]
 // The OS pointer, re-skinned as a white dot a little inside the green ring's radius.
 //
 // It is still the OS pointer: a cursor image is handed to the window server and drawn by the compositor at
-// the true position, exactly as the arrow was, so it stays the one thing in the frame that is never late.
+// the true position, exactly as the arrow was, so it stays ahead of everything the page draws. Not quite on
+// the hand, though: measured in screen recordings it trails the hand by about a refresh, so a lead that is
+// right for the hand looks too eager against it. measure/ scores against the hand instead.
 // Drawing a dot into the canvas instead would draw it at the *reported* position, which is the red square —
 // the lag this page exists to show would vanish along with the reference for it.
 //
@@ -180,6 +193,9 @@ const readSettings = (): Settings => {
     hideCursor: params.get('nocursor') === '1',
     hideReported: params.get('noreported') === '1',
     hidePredicted: params.get('nopredicted') === '1',
+    camera: params.get('camera') === '1',
+    drain: Math.min(Math.max(numberParam(params, 'drain', DEFAULT_RATCHET_DRAIN), 0), 1),
+    rezeroMs: Math.max(numberParam(params, 'rezero', 0), 0),
   }
 }
 
@@ -199,6 +215,9 @@ const Rig = ({
   hideCursor,
   hideReported,
   hidePredicted,
+  camera,
+  drain,
+  rezeroMs,
 }: Settings) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [capping, setCapping] = useState(false)
@@ -326,6 +345,20 @@ const Rig = ({
     const buffer = createPointerBuffer()
     const shownLeads = compare ? COMPARE_LEADS : [leadFrames]
     const predictors = shownLeads.map(lead => createPointerPredictor({ leadFrames: lead, maxLeadPx: capPx, decayMs }))
+    // Camera mode: one ratchet per predictor, and what each has kept so far, in CSS pixels.
+    const tracks = predictors.map(predictor => ({
+      predictor,
+      ratchet: createLeadRatchet({ drain }),
+      keptX: 0,
+      keptY: 0,
+    }))
+    let stillMs = 0
+    // Where a camera driven by deltas alone thinks the pointer is: the sum of what the buffer handed over,
+    // in device pixels, started from the cursor. A camera has nothing else, and drawing the kept lead on
+    // top of the pointer event's position instead mixes two sources that can disagree for a frame.
+    let baseX = 0
+    let baseY = 0
+    let hasBase = false
     const stopListening = buffer.listen()
 
     // The rig needs the true cursor position as well as the motion, which is the one thing a delta source
@@ -395,13 +428,31 @@ const Rig = ({
       // moment the hand stops — and telling those two apart is the whole point of capturing anything.
       let askedPx = 0
       let live = 1
-      const leads = predictors.map((predictor, index) => {
+      stillMs = frame.sampleCount > 0 ? 0 : stillMs + deltaMs
+      const leads = tracks.map((track, index) => {
+        const { predictor } = track
         predictor.pushFrame(frame)
         const lead = predictor.update({ nowMs: frame.nowMs, deltaMs })
         const moving = lead.live >= 1
         if (index === 0) {
           askedPx = Math.hypot(lead.x, lead.y)
           live = lead.live
+        }
+        if (camera) {
+          // Exactly as a camera applies it: every lead goes through the ratchet, shrinking ones included,
+          // with the frame's own motion so the drain can pay back what is no longer wanted.
+          if (rezeroMs > 0 && stillMs >= rezeroMs) {
+            track.ratchet.reset()
+            predictor.reset()
+            track.keptX = 0
+            track.keptY = 0
+            if (index === 0) hasBase = false
+          } else {
+            const grown = track.ratchet.step(lead, frame)
+            track.keptX += grown.x
+            track.keptY += grown.y
+          }
+          return { x: track.keptX * unit, y: track.keptY * unit }
         }
         return { x: moving ? lead.x * unit : 0, y: moving ? lead.y * unit : 0 }
       })
@@ -443,16 +494,29 @@ const Rig = ({
         }
       }
 
+      if (camera && hasPosition) {
+        if (!hasBase) {
+          baseX = posX
+          baseY = posY
+          hasBase = true
+        } else {
+          baseX += frame.x * unit
+          baseY += frame.y * unit
+        }
+      }
+
       if (hasPosition) {
         // The cursor gives a true position to fall back on, so the whole lead is applied rather than only
         // its growth: an over-eager guess is corrected by the next sample, which is not true of a camera.
         // Either marker can be taken away to measure the other against the OS cursor on its own, which is
-        // the only reference in the frame that is never late.
+        // the only reference in the frame the page does not draw late.
         if (!hideReported) strokeSquare(posX, posY, 46 * unit, [1, 0.25, 0.25])
         if (!hidePredicted) {
           // Widest first, so a smaller ring landing inside a larger one stays visible.
           for (let i = leads.length - 1; i >= 0; i--) {
-            ring(posX + leads[i]!.x, posY + leads[i]!.y, RING_RADII[i] ?? 11, COMPARE_COLOURS[i] ?? [0.3, 1, 0.3])
+            const fromX = camera && hasBase ? baseX : posX
+            const fromY = camera && hasBase ? baseY : posY
+            ring(fromX + leads[i]!.x, fromY + leads[i]!.y, RING_RADII[i] ?? 11, COMPARE_COLOURS[i] ?? [0.3, 1, 0.3])
           }
         }
       }
@@ -480,7 +544,7 @@ const Rig = ({
       stopListening()
       window.removeEventListener('pointermove', onMove)
     }
-  }, [compare, measure, raw, leadFrames, capPx, decayMs, hideReported, hidePredicted])
+  }, [compare, measure, raw, leadFrames, capPx, decayMs, hideReported, hidePredicted, camera, drain, rezeroMs])
 
   return (
     <div
@@ -536,7 +600,7 @@ const Rig = ({
         </span>
 
         {/* The OS pointer — the white dot — is drawn by the compositor, not by the page, so it is always at
-            the true position and never late. Hiding it leaves only the two markers, which is what a
+            the true position, ahead of anything the page draws. Hiding it leaves only the two markers, which is what a
             slow-motion recording needs to read the lead on its own; showing it is what measures the lag
             against the truth. */}
         <button
@@ -605,10 +669,10 @@ const Rig = ({
       </div>
 
       <p className="px-2 pb-2 text-xs text-white/40">
-        Move the pointer around. The white dot is the OS pointer, drawn by the compositor and never late; the red square
-        is where the browser says it is; the green circle is where hyperpointer thinks it will be by the time this frame
-        reaches the screen. All three should sit on top of each other when the hand is still, and the circle should stay
-        around the dot while it moves.
+        Move the pointer around. The white dot is the OS pointer, drawn by the compositor ahead of anything the page
+        draws; the red square is where the browser says it is; the green circle is where hyperpointer thinks it will be
+        by the time this frame reaches the screen. All three should sit on top of each other when the hand is still, and
+        the circle should stay around the dot while it moves.
       </p>
 
       {raw && (

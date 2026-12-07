@@ -155,7 +155,7 @@ import type { PointerFrame } from './pointer.js'
 
 // The tuned defaults, exported so that everything measuring this and everything using it agree: a lead
 // measured on a rig only means something if it is the lead the thing being measured actually applies.
-export const DEFAULT_LEAD_FRAMES = 1
+export const DEFAULT_LEAD_FRAMES = 2
 export const DEFAULT_MAX_LEAD_PX = 100
 export const DEFAULT_DECAY_MS = 60
 

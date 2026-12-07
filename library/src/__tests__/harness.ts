@@ -10,13 +10,18 @@
 // Everything is deterministic: the clock wander comes from a seeded generator, so a figure measured today is
 // the figure measured on the next machine. Any number in a test file was read off this rig and given room.
 
-import { createPointerPredictor, DEFAULT_DECAY_MS, DEFAULT_LEAD_FRAMES, DEFAULT_MAX_LEAD_PX } from '../predictor.js'
+import { createPointerPredictor, DEFAULT_DECAY_MS } from '../predictor.js'
 import { createLeadRatchet } from '../ratchet.js'
 
 export const FRAME = 16.7
 /** What the newest sample's age measures at at 60Hz, per the example rig. */
 export const AGE = 13
-export const LEAD_FRAMES = DEFAULT_LEAD_FRAMES
+// The horizon and ceiling the board is scored at. They are the board's own, not the shipped defaults: the
+// board asks how good the guess is over a horizon it is told, and every floor in it was measured at these.
+// Which horizon a machine actually needs is a different question, measured on hardware and asked in
+// predictor-camera.test.ts against what ships.
+export const LEAD_FRAMES = 1
+export const BOARD_MAX_LEAD_PX = 100
 
 /** Refresh intervals worth replaying at. The lead is a count of refreshes, so each of these is a different
  * horizon in milliseconds off the same hand. */
@@ -241,7 +246,7 @@ export const replay = (options: ReplayOptions): Metrics => {
     frameMs = FRAME,
     leadFrames = LEAD_FRAMES,
     decayMs = DEFAULT_DECAY_MS,
-    maxLeadPx = DEFAULT_MAX_LEAD_PX,
+    maxLeadPx = BOARD_MAX_LEAD_PX,
     scoreAfterMs = 600,
     presentFrames = leadFrames,
     deliveryLagMs = 2,

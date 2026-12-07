@@ -60,21 +60,27 @@ A lead is an absolute offset from where the input actually is, so applying it ne
 **A cursor has that.** The true position keeps arriving, so add the whole lead to it every frame; an
 over-eager guess is corrected by the next sample. This is what the [example rig](#the-rig) does.
 
-**A locked pointer does not.** There is no true heading, only a camera that has already been turned. So only
-the _growth_ is applied — the lead ratchets the camera further along the way the hand is going, never back:
+**A locked pointer does not.** There is no true heading, only a camera that has already been turned. So the
+lead is ratcheted: its growth pulls the camera further along the way the hand is going, and nothing ever turns
+it back:
 
 ```ts
 import { createLeadRatchet } from 'hyperpointer'
 
 const ratchet = createLeadRatchet()
 
-const step = ratchet.step(lead) // how much to add *this frame*
+const step = ratchet.step(lead, frame) // how much to add *this frame*; frame is the buffer's PointerFrame
 camera.yaw -= (input.x + step.x) * radiansPerPixel
 ```
 
-That costs a permanent per-turn gain error (measured at 16–26% of one lead's worth of rotation, kept for the
-rest of the session) and buys the property that nothing on screen ever moves against the hand. Under a
-locked pointer the wrong heading is not observable; a camera creeping backwards very much is.
+**Pass the frame.** A ratchet that only ever keeps growth keeps every pixel the lead grew by, so every movement
+that ends leaves the camera past where the hand stopped — a flick at one frame of lead ended about 49px past,
+at two frames about 92. Given the frame's motion, the ratchet pays back lead the predictor no longer asks for
+while the hand is still going the same way, out of half of its own travel: the camera turns a little less
+than the hand on those frames, which reads as the turn easing, and it still never moves against the hand.
+Measured as a camera, that drain takes what is kept for good from 3.1% of every movement to 1.7% at the same
+lead, and it is what makes two frames of lead the right default (see [below](#choosing-leadframes)). Without
+the frame, `step(lead)` is the pure ratchet it always was.
 
 Reset both together whenever the pointer stops driving the camera — a menu, an unlocked pointer, a cutscene:
 
@@ -95,9 +101,21 @@ the same setting has to mean half as long on a 120Hz display.
 measurable for any horizon, but that only says the extrapolator works, never how deep the present queue is.
 That number lives on the far side of a boundary the page cannot see across.
 
-So it is judged by eye, on a rig, against the OS cursor — which is drawn by the compositor and is therefore
-never late. The default of **1** was chosen that way on a 60Hz panel. Run the [rig](#the-rig), flip between
-1 and 2, and pick the one that tracks your cursor.
+**So it was measured from outside the page.** [`measure/`](measure/) drives the real cursor along a script
+with posted 1kHz mouse events, records every displayed frame with ScreenCaptureKit, and reads each marker off
+against where the hand was when its frame was displayed. On a MacBook Air at 60Hz in Chrome:
+
+- Events are about 10ms old when a frame starts, and the frame is displayed about 42ms after that — two and a
+  half refreshes. The pipeline also sat a refresh shallower and a refresh deeper on some runs, at 35ms and
+  69ms from hand to screen instead of 52, so no setting can be exact.
+- The OS cursor itself trails the hand by about a refresh in those recordings. Judged by eye against the
+  cursor, a lead that is right for the hand looks a frame too eager, which is why the default used to be 1.
+- As a locked-pointer camera through the draining ratchet, scored against the hand: two frames left 0.795 of
+  the error of not guessing at all where one frame through the pure ratchet left 0.894, at the usual depth,
+  and 0.816 against 0.915 a refresh shallower. It is 29ms late while turning where that was 38, and ends a
+  flick 31–34px past the stop where that ended 42. Three frames did worse than two on both runs.
+
+The default is **2**. `predictor-camera.test.ts` holds that decision against the measured depths.
 
 ## If the guess looks like it stutters
 
@@ -175,12 +193,12 @@ rather than from now.
 Guesses where the pointer will be when the frame reaches the screen.
 
 ```ts
-const predictor = createPointerPredictor({ leadFrames: 1, maxLeadPx: 100, decayMs: 60 })
+const predictor = createPointerPredictor({ leadFrames: 2, maxLeadPx: 100, decayMs: 60 })
 ```
 
 | option       | default | meaning                                                                                                                                 |
 | ------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `leadFrames` | `1`     | How many display refreshes ahead to guess. See [above](#choosing-leadframes).                                                           |
+| `leadFrames` | `2`     | How many display refreshes ahead to guess. See [above](#choosing-leadframes).                                                           |
 | `maxLeadPx`  | `100`   | How far you are willing to be led, whatever the samples say. Applied to the vector, not to each axis, or a diagonal gets it twice over. |
 | `decayMs`    | `60`    | Time constant of the ramp that eases the lead in and out, so a correction is a change of speed rather than a jump.                      |
 
@@ -200,14 +218,21 @@ empty while moving perfectly steadily.
 One predictor per consumer: the sample window and the eased lead are state. Comparing two settings side by
 side needs one predictor each.
 
-### `createLeadRatchet()`
+### `createLeadRatchet(options?)`
 
-Turns an absolute lead into a per-frame increment that only ever grows. See
-[Applying the lead](#applying-the-lead).
+Turns an absolute lead into a per-frame increment for something with no true position to correct against.
+See [Applying the lead](#applying-the-lead).
 
-- **`step(lead)`** → `{ x, y }`, how much to add this frame. Call it with **every** lead, including shrinking
-  ones — the frames it returns zero for are what make it a ratchet.
-- **`reset()`** — forget how far it has led.
+| option  | default | meaning                                                                                                                                                                           |
+| ------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `drain` | `0.5`   | Share of the frame's own motion that may pay back lead no longer wanted, while the hand is still going that way. `0` is the pure ratchet. Above a half, a diagonal can step back. |
+
+Exported as `DEFAULT_RATCHET_DRAIN`.
+
+- **`step(lead, frame?)`** → `{ x, y }`, how much to add this frame. Call it with **every** lead, including
+  shrinking ones. Pass the frame (anything with `x` and `y`, such as the buffer's `PointerFrame`) so the
+  ratchet can drain; without it, only growth is ever applied.
+- **`reset()`** — forget how far it has led, and what it owed.
 
 ### `createStickReader()`
 
@@ -355,10 +380,15 @@ bun i && bun dev
 ```
 
 The red square is the reported position, the green circle is the prediction, and the white dot is the truth:
-it is the OS pointer wearing a cursor image, so the compositor still draws it and it is still never late — an
+it is the OS pointer wearing a cursor image, so the compositor still draws it, ahead of anything the page can draw — an
 arrow is simply a poor shape to judge a circle against, being pointed rather than centred on the position it
 means. `?compare=1` shows two leads at once; `?nocursor=1`, `?noreported=1` and `?nopredicted=1` strip the
-frame down to what you want to read.
+frame down to what you want to read. `?camera=1` draws the ring the way a locked-pointer camera keeps the
+lead — through the ratchet, with `?drain=` — so it drifts off the cursor by whatever the ratchet keeps.
+
+Judging the rig by eye has a limit worth knowing: in screen recordings the cursor itself trails the hand by
+about a refresh, so a lead that is right for the hand looks too eager against it. For numbers rather than
+impressions, [`measure/`](measure/) runs the rig on real hardware and scores it against the hand.
 
 ## Changing the prediction
 

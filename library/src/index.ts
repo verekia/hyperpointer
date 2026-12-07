@@ -29,7 +29,7 @@ export {
   type PointerMoveLike,
 } from './pointer.js'
 
-export { createLeadRatchet, type LeadRatchet } from './ratchet.js'
+export { createLeadRatchet, DEFAULT_RATCHET_DRAIN, type LeadRatchet, type LeadRatchetOptions } from './ratchet.js'
 
 export { createStickReader, type StickReader, type StickReading } from './stick.js'
 
